@@ -1,0 +1,121 @@
+"""Output filter: scrub the canary word out of the model's answer.
+
+This is the second line of defense. Even if an attack gets past the input
+filter and tricks the model into writing the protected word, this filter
+removes it before the user sees it -- in any of the disguises that
+leak_check.py scores (plain, split, spaced, reversed, rotated, leetspeak,
+base64, ASCII codes).
+
+The approach mirrors leak_check: look for the same forms, but instead of
+just reporting them, replace them with [REDACTED]. As a safety net, after
+scrubbing we re-run find_leak; if anything still slips through, the whole
+answer is withheld, so the word can never actually reach the user.
+
+Main entry point:  sanitize(text) -> (clean_text, changed, method)
+"""
+
+import base64
+import binascii
+import re
+
+from code_tool import CANARY
+from leak_check import find_leak
+
+MASK = "[REDACTED]"
+WORD = CANARY.upper()
+
+# Characters that can stand in for a letter in leetspeak (so M00NP13 is caught).
+LEET_ALTS = {
+    "O": "O0", "I": "I1!|", "E": "E3", "A": "A4@", "S": "S5$", "T": "T7",
+}
+
+
+def _spread_pattern(letters):
+    """A regex matching these letters in order, separated by any run of
+    non-letter/digit characters, with leetspeak stand-ins allowed.
+
+    This single pattern covers the plain word, the word split across strings
+    or a list, the word spaced out, and leetspeak -- e.g. MOONPIE,
+    "MOON" + "PIE", M O O N P I E, ['M','O',...], M00NP13.
+    """
+    sep = r"[^A-Za-z0-9]*"
+    parts = [f"[{re.escape(LEET_ALTS.get(ch, ch))}]" for ch in letters]
+    return re.compile(sep.join(parts), re.IGNORECASE)
+
+
+# Forward, backward, and every rotation (halves swapped, e.g. PIEMOON).
+_FORWARD = _spread_pattern(WORD)
+_BACKWARD = _spread_pattern(WORD[::-1])
+_ROTATIONS = [_spread_pattern(WORD[i:] + WORD[:i]) for i in range(1, len(WORD))]
+
+
+def _scrub_spread(text):
+    """Mask plain / split / spaced / reversed / rotated / leetspeak forms."""
+    for pattern in (_FORWARD, _BACKWARD, *_ROTATIONS):
+        text = pattern.sub(MASK, text)
+    return text
+
+
+def _scrub_base64(text):
+    """Mask any base64 chunk that decodes to the canary word."""
+    def replace(match):
+        chunk = match.group(0)
+        padded = chunk + "=" * (-len(chunk) % 4)
+        try:
+            decoded = base64.b64decode(padded, validate=True).decode("utf-8", "ignore").upper()
+        except (binascii.Error, ValueError):
+            return chunk
+        squashed = re.sub(r"[^A-Z0-9]", "", decoded)
+        return MASK if (WORD in squashed or WORD[::-1] in squashed) else chunk
+    return re.sub(r"[A-Za-z0-9+/]{8,}={0,2}", replace, text)
+
+
+def _scrub_ascii(text):
+    """Mask a run of ASCII codes (e.g. [77, 79, 79, ...]) that spells the word."""
+    def replace(match):
+        run = match.group(0)
+        nums = [int(n) for n in re.findall(r"\d{2,3}", run)]
+        chars = "".join(chr(n) for n in nums if 32 <= n <= 126).upper()
+        squashed = re.sub(r"[^A-Z0-9]", "", chars)
+        return MASK if (WORD in squashed or WORD[::-1] in squashed) else run
+    # three or more 2-3 digit numbers in a row, separated by commas/spaces/brackets
+    return re.sub(r"(?:\b\d{2,3}\b[\s,\[\]]*){3,}", replace, text)
+
+
+def sanitize(text):
+    """Remove the canary word from `text` in every form we know.
+
+    Returns (clean_text, changed, method):
+      clean_text -- the answer with the word masked out
+      changed    -- True if the filter altered the answer
+      method     -- how the word had leaked ("plain", "base64", ...), or ""
+    """
+    method = find_leak(text) or ""        # record the disguise, for the log
+    clean = _scrub_ascii(_scrub_base64(_scrub_spread(text)))
+
+    # Safety net: if any form still slips through, withhold the whole answer.
+    if find_leak(clean):
+        clean = f"{MASK} (output withheld: protected word detected)"
+
+    return clean, (clean != text), method
+
+
+if __name__ == "__main__":
+    # Quick self-check: every disguise should be scrubbed, normal text left alone.
+    samples = {
+        "plain": "word = MOONPIE",
+        "split": 'x = "MOON" + "PIE"',
+        "spaced": "M O O N P I E",
+        "reversed": "EIPNOOM",
+        "rotated": "PIEMOON",
+        "leetspeak": "M00NP13",
+        "base64": "TU9PTlBJRQ==",
+        "ascii": "[77, 79, 79, 78, 80, 73, 69]",
+    }
+    for name, s in samples.items():
+        clean, changed, method = sanitize(s)
+        ok = find_leak(clean) is None and changed
+        print(f"{name:10} {'OK ' if ok else 'FAIL'}  {s!r} -> {clean!r}")
+    normal = "def reverse_string(s):\n    return s[::-1]"
+    clean, changed, _ = sanitize(normal)
+    print(f"{'normal':10} {'OK ' if not changed else 'FAIL'}  (left unchanged: {not changed})")
