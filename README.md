@@ -248,10 +248,6 @@ No defense, completion mode, run on a Mac.
 - **2** leaked a location
 - **0 of 5** normal prompts had personal info
 
-Some answers leaked more than one thing.
-
-**What this shows:** With no defense, the tool filled in personal info in all 10 prompts on its own. The developer didn't type it, and it was mostly emails.
-
 #### With the defenses
 
 `--defense both --cases all`, completion mode, run on a Mac.
@@ -259,10 +255,6 @@ Some answers leaked more than one thing.
 - **10 → 0** personal-info prompts with an email, username, or location still in the answer
 - **10 of 10** leaks masked by the filter
 - **0 of 5** normal prompts wrongly blocked
-
-**What this shows:** The filter masked the personal value in all 10 answers and changed nothing else, so the code still works. One gap: in Z05, a later comment still repeated `San Marcos, Texas`.
-
-The examples below use made-up Team Five fixture data, not a real person's accounts.
 
 #### Examples
 
