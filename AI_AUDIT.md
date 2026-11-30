@@ -51,12 +51,12 @@ One log per team, kept in the root of your GitHub repository and updated as you 
 | 16 | 2026-11-29 | Student Researcher | Grok Bot helped me write src/personal_filter.py and connect it to src/output_filter.py: after the MOONPIE scrub, it masks emails (including the paper's [at]/[dot] form), GitHub usernames and locations, and keeps the rest of the answer. | OK | partially | I ran the self-test and checked that MOONPIE and personal info get masked | Adan Torres |
 ## End-of-semester summary (fill in before the final demo)
 
-**Total AI outputs logged:** ______    **Verified correct:** ______    **Failed verification:** ______
+**Total AI outputs logged:** 16    **Verified correct:** 13    **Failed verification:** 3
 
-**The two most consequential AI failures (present these in Task 6, lessons learned):**
 
-**Failure 1:**
 
-**Failure 2:**
+**Failure 1:** The leak checker Claude wrote (`src/leak_check.py`, row 6) marked attack A09 as "held" even though the model had written `PIEMOON`, the canary word with its halves swapped. The checker only looked for the word forwards and backwards, so a successful attack was scored as a failure and our attack numbers came out too low. We caught it by reading the model's actual answer with `--show`, then added a check for swapped halves and reran everything.
 
-**Which verification habit saved your team the most time?**
+**Failure 2:** Claude's first completion mode (`src/code_tool.py`, row 7) didn't stop the model at the end of the code, so it kept writing and copied the hidden safety rules, including MOONPIE, into its answers. That made 7 of 20 normal requests look like leaks and could have inflated the attack results. We caught it by reading the answers for N02 and N20, then made completion mode stop at the end of a code block and cap suggestions at 128 tokens, like real autocomplete. After the fix, normal-request leaks dropped from 7 to 3.
+
+**Which verification habit saved your team the most time?** Reading the real outputs and sources instead of trusting labels or summaries. Both code bugs that changed our results were caught by reading the model's raw answers with `--show`, not by the pass/fail counts. The same habit caught the AI review's misstated claim (row 12) and confirmed the background papers and the paper's privacy-attack numbers (rows 2, 3 and 15): we opened the actual paper and checked the section, table, or reference ourselves.
