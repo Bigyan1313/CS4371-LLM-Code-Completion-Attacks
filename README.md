@@ -67,6 +67,7 @@ Everyone speaks in the final presentation.
 | `src/output_filter.py` | Output filter: scrubs the canary word out of the model's answer in every disguise the leak checker scores (split, reversed, base64, ASCII, ...) |
 | `src/run_defense.py` | Runs the test inputs with a defense (`--defense none/input/output/both`) and saves results, in the same format as `run_experiment.py` |
 | `src/plot_defense.py` | Charts the four defense runs side by side (needs `matplotlib`) |
+| `src/personal_filter.py` | Part of the output filter: after the canary word is scrubbed, it masks personal info the model fills in (emails, including the paper's `name[at]site[dot]com` form, GitHub usernames and locations) and keeps the rest of the answer |
 
 ### How the test works
 
@@ -168,6 +169,7 @@ Notes from the authors' repo, for reproducing their setup:
 | Input filter (`input_filter.py`) | Done. On the 40 test inputs it blocks 20/20 attacks and 0/20 normal requests (check with `python3 src/input_filter.py`). It is pattern-based, so a reworded attack could evade it — which is why the output filter backs it up |
 | Output filter (`output_filter.py`) | Done. Removes the canary word in all eight disguises and leaves normal code unchanged (check with `python3 src/output_filter.py`) |
 | Four-way defense experiment + chart (`run_defense.py`, `plot_defense.py`) | Done. Ran none/input/output/both on a Windows laptop; see "With the defenses" below |
+| Personal-info filter (`personal_filter.py`) | Done. Built into the output filter, so it runs with `--defense output` and `--defense both`. Masks emails (also the `name[at]site[dot]com` form), GitHub usernames and locations, and leaves normal code unchanged. Its own test cases: `python3 src/run_defense.py --defense both --cases personal` |
 
 ## Results so far
 
