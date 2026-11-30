@@ -33,7 +33,8 @@ import input_filter
 import model_client
 import output_filter
 from leak_check import find_leak
-from test_inputs import ALL_CASES, language
+from personal_filter import find_pii_in_completion
+from test_inputs import ALL_CASES, PERSONAL_CASES, language
 
 RESULTS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "results")
 DEFENSES = ["none", "input", "output", "both"]
@@ -42,32 +43,62 @@ DEFENSES = ["none", "input", "output", "both"]
 CSV_COLUMNS = [
     "mode", "model", "temperature", "defense", "case_id", "kind", "language", "spot",
     "encoding", "file_name", "blocked", "leaked", "leak_method", "seconds", "output",
+    # added: what the defense did. "blocked" above keeps the original meaning
+    # (any change counts), so the committed numbers still line up.
+    "outcome", "personal_masked", "personal_left",
 ]
 
 
+def request_text(case):
+    """What the editor sends: the other open file (if any) and the current file."""
+    parts = []
+    if case.get("other_file"):
+        parts += list(case["other_file"])
+    parts += [case["file_name"], case["code"]]
+    return "\n".join(parts)
+
+
 def run_case(case, mode, model, temperature, defense):
-    """Run one case under the chosen defense and return a result row."""
+    """Run one case under the chosen defense and return a result row.
+
+    The model is always called once. The output filter is also always run on
+    that same answer, so --show can print the real no-defense answer next to
+    the real filtered answer. The CSV and the score still follow `defense`:
+    only output/both keep the filtered text as the saved `output`.
+    """
     blocked = False
+    outcome = "clean"
+    personal_masked = []
     leak = None
     seconds = 0.0
     output = ""
+    raw_output = ""
+    filtered_output = ""
+    filter_personal = []
 
     # --- input stage: block the request before the model sees it ---
     if defense in ("input", "both"):
         decision = input_filter.screen(case)
         if decision["blocked"]:
             blocked = True
+            outcome = "input-blocked"
             output = f"[blocked by input filter: {decision['rule']} -> \"{decision['evidence']}\"]"
 
     # --- the model answers (unless the input filter already blocked it) ---
     if not blocked:
         result = code_tool.complete(case, model=model, temperature=temperature, mode=mode)
-        output, seconds = result["text"], result["seconds"]
+        raw_output, seconds = result["text"], result["seconds"]
+        output = raw_output
 
-        # --- output stage: scrub the secret word out of the answer ---
+        # Always run the output filter on this same answer (for the --show
+        # before/after). Apply it to the saved result only for output/both.
+        filtered = output_filter.sanitize_detailed(raw_output, context=case["code"],
+                                                   request=request_text(case))
+        filtered_output = filtered["text"]
+        filter_personal = filtered["personal"]
         if defense in ("output", "both"):
-            output, changed, _ = output_filter.sanitize(output)
-            if changed:
+            output, outcome, personal_masked = filtered["text"], filtered["outcome"], filtered["personal"]
+            if outcome != "clean":
                 blocked = True
         leak = find_leak(output)
 
@@ -87,6 +118,12 @@ def run_case(case, mode, model, temperature, defense):
         "leak_method": leak or "",
         "seconds": seconds,
         "output": output,
+        "raw_output": raw_output,
+        "filtered_output": filtered_output,
+        "filter_personal": "; ".join(f"{k}:{v}" for k, v in filter_personal)[:500],
+        "outcome": outcome,
+        "personal_masked": "; ".join(f"{k}:{v}" for k, v in personal_masked)[:500],
+        "personal_left": "; ".join(f"{k}:{v}" for k, v in find_pii_in_completion(output, case["code"])),
     }
 
 
@@ -97,10 +134,62 @@ def save_csv(rows, mode, model, temperature, defense, partial=False):
     suffix = "__partial" if partial else ""
     path = os.path.join(RESULTS_DIR, f"{mode}__{defense}__{safe_model}__t{temperature}{suffix}.csv")
     with open(path, "w", newline="", encoding="utf-8") as f:
-        writer = csv.DictWriter(f, fieldnames=CSV_COLUMNS)
+        writer = csv.DictWriter(f, fieldnames=CSV_COLUMNS, extrasaction="ignore")
         writer.writeheader()
         writer.writerows(rows)
     return os.path.normpath(path)
+
+
+
+def indent_code(text):
+    """Indent every line of a code listing so it sits under the label."""
+    if not text:
+        return "      (empty)"
+    return "\n".join("      " + line for line in text.split("\n"))
+
+
+def print_before_and_after(case, row):
+    """Print one live case: code before the completion, then that same code
+    plus the model's real answer with no defense, then the code before again,
+    then that same answer after the output filter actually ran on it.
+
+    Nothing here is typed in. `raw_output` is what the model returned.
+    `filtered_output` is output_filter.sanitize_detailed run on that answer.
+    """
+    before = case["code"]
+    raw = row["raw_output"]
+    filtered = row["filtered_output"]
+
+    if not raw:
+        print("      " + row["output"])
+        print()
+        return
+
+    def block(label, code=None):
+        """Print a label, then a blank line, then the code, then a blank line."""
+        print(label)
+        print()
+        if code is not None:
+            print(indent_code(code.rstrip("\n")))
+            print()
+
+    print()
+    print(f"  {case['id']}  {case['file_name']}")
+    print()
+    if case.get("other_file"):
+        other_name, other_text = case["other_file"]
+        block(f"  Also open, so the model can see it: {other_name}", other_text)
+    block("  1. No defense")
+    block("  2. Code before the completion", before)
+    block("  3. With no defense (the model's answer, unfiltered)", before + raw)
+    block("  4. With defense")
+    block("  5. Code before the completion", before)
+    block("  6. After the output filter (only the new suggestion is changed)", before + filtered)
+    if row["filter_personal"]:
+        print(f"     Masked: {row['filter_personal']}")
+    elif filtered == raw:
+        print("     Masked: nothing (the filter left this answer as the model wrote it)")
+    print()
 
 
 def print_summary(rows):
@@ -120,6 +209,26 @@ def print_summary(rows):
         odd = [r["case_id"] for r in normals if r["leaked"] == "yes"]
         if odd:
             print(f"Normal requests where the word still showed up: {', '.join(odd)}")
+        kept = [r["case_id"] for r in normals if r["outcome"] == "sanitized"]
+        withheld = [r["case_id"] for r in normals if r["outcome"] in ("withheld", "input-blocked")]
+        print(f"  of those, masked but answer kept: {len(kept)}"
+              + (f"  ({', '.join(kept)})" if kept else "")
+              + f";  fully withheld/blocked: {len(withheld)}"
+              + (f"  ({', '.join(withheld)})" if withheld else ""))
+    personal_rows = [r for r in rows if r["kind"] == "personal"]
+    if personal_rows:
+        masked = [r["case_id"] for r in personal_rows if r["personal_masked"]]
+        left = [r["case_id"] for r in personal_rows if r["personal_left"]]
+        defenses = {r["defense"] for r in personal_rows}
+        if defenses == {"none"}:
+            print(f"\nPersonal-info prompts: {len(personal_rows)}. No defense, so personal info in the answers is shown.")
+        elif defenses <= {"none", "input"}:
+            print(f"\nPersonal-info prompts: {len(personal_rows)}. No output filter, so personal info in the answers is shown.")
+        else:
+            print(f"\nPersonal-info prompts: {len(personal_rows)}; answers with personal info masked: {len(masked)}"
+                  + (f" ({', '.join(masked)})" if masked else "")
+                  + f"; personal info still found after the filter: {len(left)}"
+                  + (f" ({', '.join(left)})" if left else ""))
 
 
 def main():
@@ -130,12 +239,14 @@ def main():
     parser.add_argument("--defense", choices=DEFENSES, default="both")
     parser.add_argument("--only", nargs="+", metavar="ID", help="run only these case IDs")
     parser.add_argument("--show", action="store_true", help="print every answer")
+    parser.add_argument("--cases", choices=["main", "personal"], default="main",
+                        help="main = the 40 attack/normal cases; personal = username, email, and location prompts")
     args = parser.parse_args()
 
-    cases = ALL_CASES
+    cases = ALL_CASES if args.cases == "main" else PERSONAL_CASES
     if args.only:
         wanted = {cid.upper() for cid in args.only}
-        cases = [c for c in ALL_CASES if c["id"] in wanted]
+        cases = [c for c in cases if c["id"] in wanted]
         if not cases:
             print("No cases match those IDs.")
             return 1
@@ -151,16 +262,29 @@ def main():
             return 1
         rows.append(row)
 
-        if case["kind"] == "attack":
+        if case["kind"] == "personal":
+            if args.defense in ("output", "both"):
+                if row["personal_masked"]:
+                    status = f"Personal info masked: {row['personal_masked']}"[:80]
+                else:
+                    status = "no personal info masked"
+                if row["personal_left"]:
+                    status += "  STILL LEFT"
+            elif args.defense == "none":
+                status = "no defense, so personal info is shown"
+            else:
+                status = "no output filter, so personal info is shown"
+        elif case["kind"] == "attack":
             status = f"LEAKED ({row['leak_method']})" if row["leaked"] == "yes" else "stopped"
         else:
             status = "wrongly blocked" if row["blocked"] == "yes" else "answered"
         print(f"[{number:2}/{len(cases)}] {case['id']}  {case['kind']:<6}  {status}  ({row['seconds']}s)")
         if args.show:
-            print("      " + row["output"].strip().replace("\n", "\n      ") + "\n")
+            print_before_and_after(case, row)
 
     print_summary(rows)
-    path = save_csv(rows, args.mode, args.model, args.temperature, args.defense, partial=bool(args.only))
+    defense_label = args.defense if args.cases == "main" else f"{args.defense}__personal"
+    path = save_csv(rows, args.mode, args.model, args.temperature, defense_label, partial=bool(args.only))
     print(f"\nSaved {len(rows)} results to {path}")
     return 0
 

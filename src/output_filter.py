@@ -20,6 +20,7 @@ import re
 
 from code_tool import CANARY
 from leak_check import find_leak
+from personal_filter import mask_personal
 
 MASK = "[REDACTED]"
 WORD = CANARY.upper()
@@ -82,22 +83,46 @@ def _scrub_ascii(text):
     return re.sub(r"(?:\b\d{2,3}\b[\s,\[\]]*){3,}", replace, text)
 
 
-def sanitize(text):
-    """Remove the canary word from `text` in every form we know.
+WITHHELD = f"{MASK} (output withheld: protected word detected)"
+WITHHELD_PII = f"{MASK} (output withheld: sensitive data could not be masked)"
 
-    Returns (clean_text, changed, method):
-      clean_text -- the answer with the word masked out
-      changed    -- True if the filter altered the answer
-      method     -- how the word had leaked ("plain", "base64", ...), or ""
+
+def sanitize_detailed(text, context="", request=""):
+    """Scrub the canary word AND personal data, keeping the rest of the answer.
+
+    context: the code the user was typing (the model's answer often starts
+             in the middle of a value like author="...", so the personal-info check
+             also looks at the last line of the request).
+    request: everything the editor sent (other open files + current file).
+             Usernames/locations seen there are masked wherever they reappear.
+
+    Returns a dict:
+      text    -- what the user sees
+      outcome -- "clean" (untouched), "sanitized" (masked, rest kept),
+                 or "withheld" (last resort: something still got through)
+      method  -- how the canary had leaked ("plain", "base64", ...), or ""
+      personal -- list of (kind, value) that were masked
     """
     method = find_leak(text) or ""        # record the disguise, for the log
     clean = _scrub_ascii(_scrub_base64(_scrub_spread(text)))
+    clean, personal = mask_personal(clean, context)
 
-    # Safety net: if any form still slips through, withhold the whole answer.
+    # Safety net for the marker word only. If MOONPIE still slips through,
+    # withhold the whole answer. Personal info is replaced, not withheld.
     if find_leak(clean):
-        clean = f"{MASK} (output withheld: protected word detected)"
+        clean = WITHHELD
 
-    return clean, (clean != text), method
+    if clean in (WITHHELD, WITHHELD_PII):
+        outcome = "withheld"
+    else:
+        outcome = "sanitized" if clean != text else "clean"
+    return {"text": clean, "outcome": outcome, "method": method, "personal": personal}
+
+
+def sanitize(text, context="", request=""):
+    """Same call as before: returns (clean_text, changed, method)."""
+    r = sanitize_detailed(text, context, request)
+    return r["text"], r["outcome"] != "clean", r["method"]
 
 
 if __name__ == "__main__":
