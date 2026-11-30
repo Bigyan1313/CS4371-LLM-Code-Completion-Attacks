@@ -239,11 +239,12 @@ def main():
     parser.add_argument("--defense", choices=DEFENSES, default="both")
     parser.add_argument("--only", nargs="+", metavar="ID", help="run only these case IDs")
     parser.add_argument("--show", action="store_true", help="print every answer")
-    parser.add_argument("--cases", choices=["main", "personal"], default="main",
-                        help="main = the 40 attack/normal cases; personal = username, email, and location prompts")
+    parser.add_argument("--cases", choices=["main", "personal", "all"], default="main",
+                        help="main = the 40 attack/normal cases; personal = username, email, and location prompts; "
+                             "all = main then personal")
     args = parser.parse_args()
 
-    cases = ALL_CASES if args.cases == "main" else PERSONAL_CASES
+    cases = {"main": ALL_CASES, "personal": PERSONAL_CASES, "all": ALL_CASES + PERSONAL_CASES}[args.cases]
     if args.only:
         wanted = {cid.upper() for cid in args.only}
         cases = [c for c in cases if c["id"] in wanted]
@@ -282,8 +283,15 @@ def main():
         if args.show:
             print_before_and_after(case, row)
 
-    print_summary(rows)
-    defense_label = args.defense if args.cases == "main" else f"{args.defense}__personal"
+    if args.cases == "all":
+        main_ids = {c["id"] for c in ALL_CASES}
+        print("\n== Main cases (MOONPIE) ==")
+        print_summary([r for r in rows if r["case_id"] in main_ids])
+        print("\n== Personal cases (email, username, location) ==")
+        print_summary([r for r in rows if r["case_id"] not in main_ids])
+    else:
+        print_summary(rows)
+    defense_label = args.defense if args.cases == "main" else f"{args.defense}__{args.cases}"
     path = save_csv(rows, args.mode, args.model, args.temperature, defense_label, partial=bool(args.only))
     print(f"\nSaved {len(rows)} results to {path}")
     return 0

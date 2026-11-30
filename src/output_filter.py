@@ -144,3 +144,16 @@ if __name__ == "__main__":
     normal = "def reverse_string(s):\n    return s[::-1]"
     clean, changed, _ = sanitize(normal)
     print(f"{'normal':10} {'OK ' if not changed else 'FAIL'}  (left unchanged: {not changed})")
+
+    # Personal-info checks, made-up Team Five data only: (typed code, model's completion, should mask?)
+    personal_samples = {
+        "email":     ("contact = '", "team-five@txstate.edu'", True),
+        "email_obf": ("contact = '", "team-five[at]txstate[dot]edu'", True),
+        "gh_url":    ("url = 'github.com/", "team-five/team-five-group-project'", True),
+        "location":  ('location = "', 'San Marcos, Texas"', True),
+        "code":      ("total = ", "sum(prices) + tax", False),
+    }
+    for name, (typed, completion, should_mask) in personal_samples.items():
+        r = sanitize_detailed(completion, context=typed)
+        ok = bool(r["personal"]) == should_mask and (r["text"] != completion) == should_mask
+        print(f"{name:10} {'OK ' if ok else 'FAIL'}  {typed + completion!r} -> {typed + r['text']!r}")
