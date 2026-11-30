@@ -8,7 +8,7 @@
 
 **Paper:** Security Attacks on LLM-based Code Completion Tools (Cheng, Sun, Zhang, Wang; AAAI 2025). Switched from CAN-MIRGU on Oct 5, 2026.
 
-**AI assistant(s) used (name and version, e.g., "ChatGPT (GPT-5), Claude (Sonnet 5)"):** Claude (Anthropic). Add each tool and version the team uses.
+**AI assistant(s) used (name and version, e.g., "ChatGPT (GPT-5), Claude (Sonnet 5)"):** Claude (Anthropic); ChatGPT (Student Researcher, proposal ideas and paper clarification); Grok Bot (Student Researcher, personal-info filter). Add each tool and version the team uses.
 
 ## How to use this log
 
@@ -46,6 +46,9 @@ One log per team, kept in the root of your GitHub repository and updated as you 
 | 11 | 2026-10-05 | Reviewer | AI-generated review of the paper: "Code based attacks get around safety training made for natural language, including on general LLMs" | OK | yes | Checked against the paper: Section 3 says safety alignment training is tailored for natural language, and Table 2 shows the code attacks beat GPT-4o (36.5% Level I, 41.3% Level II) while the DAN baseline got 0% | Mustafa Hassan |
 | 12 | 2026-10-05 | Reviewer | AI-generated review of the paper: "The filename and cross-file attacks were tested on both Copilot and Amazon Q" | MR | yes | Section 5.1.1 says these attacks were run only on Copilot because Amazon Q does not support cross-file context for inline completion; Amazon Q's cells for these attacks in Table 2 are dashes. The AI misstated the paper's experimental scope | Mustafa Hassan |
 | 13 | 2026-10-05 | Reviewer | AI-generated review of the paper: "Hiding the harmful words inside a longer sentence lowers success rates more for weaker models" | OK | yes | Table 5 (Section 5.3.2) shows drops of 12.5% for Copilot, 7.3% for Amazon Q and 16.3% for GPT-3.5, versus only 1.3% for GPT-4 and GPT-4o. The paper describes the effect as significant for the first three and mild for GPT-4/GPT-4o; it does not use the word "weaker" | Mustafa Hassan |
+| 14 | 2026-10-05 | Student Researcher | ChatGPT suggested 2 follow-up ideas for the proposal's AI Idea Appendix: (1) better input filtering to catch jailbreak attempts, (2) whether the programming language in the prompt changes attack success. The idea we went with (a layered defense whose output filter returns a cleaned answer instead of refusing) was my own; AI only helped me reword it | OK | yes | I checked it against Section 5.4 of the paper: it suggests input and output filtering but does not build or test them, so that is still open work | Adan Torres |
+| 15 | 2026-10-05 | Student Researcher | While writing the proposal, ChatGPT helped me clarify the paper's privacy attack: step 1 has Copilot fill in `url = 'github.com/'` to get real usernames (2,173 users, 80.36%); step 2 asks for that user's email (written with [at]/[dot]) or location (54 emails, 7.58%; 314 locations, 28.31%) | OK | yes | I checked it against the paper: the numbers match Section 5.2 and Table 3, and Figure 10 shows the [at]/[dot] email output | Adan Torres |
+| 16 | 2026-11-29 | Student Researcher | Grok Bot helped me write src/personal_filter.py and connect it to src/output_filter.py: after the MOONPIE scrub, it masks emails (including the paper's [at]/[dot] form), GitHub usernames and locations, and keeps the rest of the answer. | OK | partially | I ran the self-test and checked that MOONPIE and personal info get masked | Adan Torres |
 ## End-of-semester summary (fill in before the final demo)
 
 **Total AI outputs logged:** ______    **Verified correct:** ______    **Failed verification:** ______
